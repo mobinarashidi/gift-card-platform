@@ -15,7 +15,10 @@ CREATE TABLE IF NOT EXISTS gift_card_products (
     price INTEGER NOT NULL CHECK (price > 0),
     active INTEGER NOT NULL CHECK (active IN (0, 1))
 );
-CREATE TABLE IF NOT EXISTS carts (id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS carts (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL REFERENCES user_accounts(id)
+);
 CREATE TABLE IF NOT EXISTS cart_items (
     cart_id TEXT NOT NULL REFERENCES carts(id),
     product_id TEXT NOT NULL REFERENCES gift_card_products(id),
@@ -44,7 +47,15 @@ class SQLiteShoppingStore:
 
     def initialize(self) -> None:
         with closing(sqlite3.connect(self._path)) as connection, connection:
+            connection.execute("PRAGMA foreign_keys = ON")
             connection.executescript(_SCHEMA)
+            connection.execute("BEGIN IMMEDIATE")
+            columns = connection.execute("PRAGMA table_info(carts)").fetchall()
+            if not any(column[1] == "owner_id" for column in columns):
+                connection.execute(
+                    "ALTER TABLE carts ADD COLUMN owner_id TEXT "
+                    "REFERENCES user_accounts(id)"
+                )
             connection.executemany(
                 """INSERT INTO gift_card_products (id, title, price, active)
                    VALUES (?, ?, ?, 1) ON CONFLICT (id) DO NOTHING""",
@@ -96,9 +107,10 @@ class SQLiteShoppingSession:
             row["id"], row["title"], row["price"], bool(row["active"])
         )
 
-    def get_cart(self, cart_id: str) -> Optional[Cart]:
+    def get_cart(self, cart_id: str, *, user_id: str) -> Optional[Cart]:
         row = self._connection.execute(
-            "SELECT id FROM carts WHERE id = ?", (cart_id,)
+            "SELECT id FROM carts WHERE id = ? AND owner_id = ?",
+            (cart_id, user_id),
         ).fetchone()
         if row is None:
             return None
@@ -107,13 +119,15 @@ class SQLiteShoppingSession:
                ORDER BY rowid""",
             (cart_id,),
         )
-        return Cart(cart_id, tuple(CartItem(**item) for item in items))
+        return Cart(cart_id, user_id, tuple(CartItem(**item) for item in items))
+
+    def add_cart(self, cart: Cart) -> None:
+        self._connection.execute(
+            "INSERT INTO carts (id, owner_id) VALUES (?, ?)",
+            (cart.id, cart.owner_id),
+        )
 
     def save_cart(self, cart: Cart) -> None:
-        self._connection.execute(
-            "INSERT INTO carts (id) VALUES (?) ON CONFLICT (id) DO NOTHING",
-            (cart.id,),
-        )
         self._connection.execute(
             "DELETE FROM cart_items WHERE cart_id = ?", (cart.id,)
         )
@@ -123,10 +137,12 @@ class SQLiteShoppingSession:
             [(cart.id, item.product_id, item.quantity) for item in cart.items],
         )
 
-    def get_order(self, order_id: str) -> Optional[Order]:
+    def get_order(self, order_id: str, *, user_id: str) -> Optional[Order]:
         row = self._connection.execute(
-            "SELECT id, cart_id, total_amount, status FROM orders WHERE id = ?",
-            (order_id,),
+            """SELECT orders.id, orders.cart_id, orders.total_amount, orders.status
+               FROM orders JOIN carts ON carts.id = orders.cart_id
+               WHERE orders.id = ? AND carts.owner_id = ?""",
+            (order_id, user_id),
         ).fetchone()
         if row is None:
             return None
