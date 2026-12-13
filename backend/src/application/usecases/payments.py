@@ -22,6 +22,12 @@ class Payments:
             if session.has_pending_attempt(order.id):
                 raise PaymentConflict("An attempt is already awaiting a result.")
             attempt = PaymentAttempt(str(uuid4()), order.id, order.total_amount)
+            if order.points_to_redeem:
+                # The pending attempt and immutable order record the reservation.
+                account = session.get_loyalty_account(user_id)
+                session.save_loyalty_account(
+                    account.reserve(order.points_to_redeem)
+                )
             session.add_attempt(attempt)
 
         return self._sync_gateway(attempt, user_id=user_id, verify=False)
@@ -75,6 +81,13 @@ class Payments:
                 )
                 session.save_order_status(paid_order)
                 session.add_cards(cards)
+                account = session.get_loyalty_account(user_id)
+                session.save_loyalty_account(account.earn_for(updated.amount))
+            elif updated.status is PaymentStatus.FAILED and order.points_to_redeem:
+                account = session.get_loyalty_account(user_id)
+                session.save_loyalty_account(
+                    account.release(order.points_to_redeem)
+                )
             session.save_attempt(updated)
             return updated
 
