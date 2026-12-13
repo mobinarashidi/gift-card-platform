@@ -230,6 +230,37 @@ class PaymentsApiTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result.json()["status"], "succeeded")
             self.assertEqual(await self._points(client), 36)
 
+    async def test_failed_confirmation_write_preserves_the_loyalty_reservation(self):
+        async with self._client("succeeded", self.headers) as client:
+            await self._earn_twenty_points(client)
+            order = await self._order(points=3)
+            attempt = await self._start(client, order["id"])
+            path = f'/orders/{order["id"]}'
+            verify = f'{path}/payments/{attempt["id"]}/verify'
+            with closing(sqlite3.connect(self.database_path)) as db, db:
+                db.execute(
+                    """CREATE TRIGGER reject_confirmation
+                       BEFORE UPDATE OF status ON payment_attempts
+                       WHEN NEW.status = 'succeeded'
+                       BEGIN SELECT RAISE(ABORT, 'confirmation unavailable'); END"""
+                )
+
+            self.assertEqual((await client.post(verify)).status_code, 503)
+            self.assertEqual(await self._points(client), 17)
+            details = (await client.get(path)).json()
+            self.assertEqual(details["status"], "pending_payment")
+            self.assertEqual(details["cards"], [])
+            self.assertEqual(
+                (await client.get(f"{path}/payments")).json(), [attempt]
+            )
+
+            with closing(sqlite3.connect(self.database_path)) as db, db:
+                db.execute("DROP TRIGGER reject_confirmation")
+            self.assertEqual(
+                (await client.post(verify)).json()["status"], "succeeded"
+            )
+            self.assertEqual(await self._points(client), 36)
+
     async def test_pending_keeps_reservation_and_definitive_failure_releases_it_once(self):
         async with self._client("succeeded", self.headers) as client:
             await self._earn_twenty_points(client)
