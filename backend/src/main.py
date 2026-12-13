@@ -13,13 +13,17 @@ from adapters.persistence.sqlite_storage import SQLiteStorage
 from adapters.security.passwords import PBKDF2PasswordHasher
 from application.application import Application
 from application.usecases.identity import Identity
+from application.usecases.payments import Payments
 from application.usecases.shopping import Shopping
+from domain.payments.payment_status import PaymentStatus
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
 
-def build_application(database_path: Path) -> Application:
+def build_application(
+    database_path: Path, *, payment_status: PaymentStatus = PaymentStatus.PENDING
+) -> Application:
     storage = SQLiteStorage(database_path)
     identity_store = SQLiteIdentityStore(database_path)
     loyalty_store = SQLiteLoyaltyStore(database_path)
@@ -28,10 +32,12 @@ def build_application(database_path: Path) -> Application:
         identity_store.initialize()
         shopping_store.initialize()
         loyalty_store.initialize()
+    gateway = SimulatedPaymentGateway(payment_status)
     return Application(
         storage=storage,
-        payment_gateway=SimulatedPaymentGateway(),
+        payment_gateway=gateway,
         shopping=Shopping(shopping_store),
+        payments=Payments(shopping_store, gateway),
         identity=Identity(identity_store, PBKDF2PasswordHasher()),
         loyalty_store=loyalty_store,
     )
@@ -41,7 +47,12 @@ def create_app() -> "FastAPI":
     from adapters.http.api import create_http_app
 
     database_path = Path(os.environ.get("GIFT_CARD_DB_PATH", "gift_cards.sqlite3"))
-    return create_http_app(build_application(database_path))
+    payment_status = PaymentStatus(
+        os.getenv("GIFT_CARD_PAYMENT_RESULT", "succeeded")
+    )
+    return create_http_app(
+        build_application(database_path, payment_status=payment_status)
+    )
 
 
 def main() -> int:

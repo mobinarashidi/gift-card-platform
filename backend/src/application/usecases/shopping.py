@@ -1,6 +1,7 @@
 from uuid import uuid4
 
 from application.ports.shopping_store import ShoppingSession, ShoppingStore
+from application.usecases.order_details import OrderDetails
 from domain.catalog import GiftCardProduct
 from domain.ordering import Cart, Order
 
@@ -11,6 +12,15 @@ class ResourceNotFound(LookupError):
 
 class ProductUnavailable(ValueError):
     pass
+
+
+def get_owned_order(
+    session: ShoppingSession, order_id: str, *, user_id: str
+) -> Order:
+    order = session.get_order(order_id, user_id=user_id)
+    if order is None:
+        raise ResourceNotFound("Order not found.")
+    return order
 
 
 class Shopping:
@@ -67,12 +77,10 @@ class Shopping:
             session.save_cart(cart.clear())
             return order
 
-    def get_order(self, order_id: str, *, user_id: str) -> Order:
+    def get_order(self, order_id: str, *, user_id: str) -> OrderDetails:
         with self._store.transaction() as session:
-            order = session.get_order(order_id, user_id=user_id)
-        if order is None:
-            raise ResourceNotFound("Order not found.")
-        return order
+            order = get_owned_order(session, order_id, user_id=user_id)
+            return OrderDetails.from_order(order, session.list_cards(order.id))
 
     @staticmethod
     def _get_cart(

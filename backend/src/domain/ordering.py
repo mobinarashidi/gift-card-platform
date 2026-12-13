@@ -4,6 +4,7 @@ from enum import Enum
 
 MAX_QUANTITY = 2**63 - 1
 MAX_ORDER_AMOUNT = 2**63 - 1
+MAX_CARDS_PER_ORDER = 1_000
 
 
 class EmptyCart(ValueError):
@@ -11,6 +12,14 @@ class EmptyCart(ValueError):
 
 
 class InvalidQuantity(ValueError):
+    pass
+
+
+class InvalidOrderQuantity(ValueError):
+    pass
+
+
+class OrderNotPayable(ValueError):
     pass
 
 
@@ -51,6 +60,7 @@ class Cart:
 
 class OrderStatus(str, Enum):
     PENDING_PAYMENT = "pending_payment"
+    PAID = "paid"
 
 
 @dataclass(frozen=True)
@@ -85,6 +95,22 @@ class Order:
         total = sum(item.quantity * item.unit_price for item in items)
         if total > MAX_ORDER_AMOUNT:
             raise InvalidOrderAmount("Order total exceeds the supported amount.")
-        return cls(
+        order = cls(
             order_id, cart.id, items, total, OrderStatus.PENDING_PAYMENT
         )
+        order.ensure_payable()
+        return order
+
+    def ensure_payable(self) -> None:
+        if self.status is not OrderStatus.PENDING_PAYMENT:
+            raise OrderNotPayable("This order has already been paid.")
+        if sum(item.quantity for item in self.items) > MAX_CARDS_PER_ORDER:
+            raise InvalidOrderQuantity(
+                f"An order can contain at most {MAX_CARDS_PER_ORDER} cards."
+            )
+
+    def mark_paid(self, amount: int) -> "Order":
+        self.ensure_payable()
+        if amount != self.total_amount:
+            raise InvalidOrderAmount("The payment amount does not match the order.")
+        return replace(self, status=OrderStatus.PAID)

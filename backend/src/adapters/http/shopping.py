@@ -2,10 +2,11 @@ from typing import Annotated, Callable
 
 from fastapi import APIRouter, Body, Depends, status
 
+from application.usecases.order_details import OrderDetails
 from application.usecases.shopping import Shopping
 from domain.catalog import GiftCardProduct
 from domain.identity import UserAccount
-from domain.ordering import MAX_QUANTITY, Cart, Order
+from domain.ordering import MAX_QUANTITY, Cart
 
 
 def create_shopping_router(
@@ -48,11 +49,12 @@ def create_shopping_router(
     @router.post(
         "/carts/{cart_id}/orders", status_code=status.HTTP_201_CREATED
     )
-    def place_order(cart_id: str, user: UserAccount = owner) -> Order:
-        return shopping.place_order(cart_id, user_id=user.id)
+    def place_order(cart_id: str, user: UserAccount = owner) -> OrderDetails:
+        order = shopping.place_order(cart_id, user_id=user.id)
+        return OrderDetails.from_order(order)
 
     @router.get("/orders/{order_id}")
-    def get_order(order_id: str, user: UserAccount = owner) -> Order:
+    def get_order(order_id: str, user: UserAccount = owner) -> OrderDetails:
         return shopping.get_order(order_id, user_id=user.id)
 
     return router

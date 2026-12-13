@@ -2,6 +2,7 @@ from fastapi import Depends, FastAPI, Request, Response, status
 from fastapi.responses import JSONResponse
 
 from adapters.http.identity import create_current_user, create_identity_router
+from adapters.http.payments import create_payment_router
 from adapters.http.shopping import create_shopping_router
 from application.application import Application
 from application.ports.identity_store import (
@@ -9,6 +10,7 @@ from application.ports.identity_store import (
     IdentityStoreUnavailable,
 )
 from application.ports.loyalty_store import LoyaltyStoreUnavailable
+from application.ports.payment_gateway import GatewayMismatch
 from application.ports.shopping_store import ShoppingStoreUnavailable
 from application.usecases.identity import (
     AuthenticationRequired,
@@ -17,7 +19,11 @@ from application.usecases.identity import (
 )
 from application.usecases.shopping import ProductUnavailable, ResourceNotFound
 from domain.identity import InvalidUsername, UserAccount
-from domain.ordering import EmptyCart, InvalidOrderAmount, InvalidQuantity
+from domain.ordering import (
+    EmptyCart, InvalidOrderAmount, InvalidOrderQuantity, InvalidQuantity,
+    OrderNotPayable,
+)
+from domain.payments.payment_attempt import PaymentConflict
 
 
 _ERROR_CODES = {
@@ -31,6 +37,10 @@ _ERROR_CODES = {
     EmptyCart: status.HTTP_409_CONFLICT,
     ProductUnavailable: status.HTTP_409_CONFLICT,
     InvalidOrderAmount: status.HTTP_409_CONFLICT,
+    InvalidOrderQuantity: status.HTTP_409_CONFLICT,
+    OrderNotPayable: status.HTTP_409_CONFLICT,
+    PaymentConflict: status.HTTP_409_CONFLICT,
+    GatewayMismatch: status.HTTP_502_BAD_GATEWAY,
     InvalidQuantity: 422,
     ResourceNotFound: status.HTTP_404_NOT_FOUND,
     ShoppingStoreUnavailable: status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -52,6 +62,7 @@ def create_http_app(application: Application) -> FastAPI:
     app = FastAPI(title="Gift Card Platform")
     current_user = create_current_user(application.identity)
     app.include_router(create_identity_router(application.identity))
+    app.include_router(create_payment_router(application.payments, current_user))
     app.include_router(create_shopping_router(application.shopping, current_user))
     for error_type in _ERROR_CODES:
         app.add_exception_handler(error_type, api_error)

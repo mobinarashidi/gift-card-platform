@@ -4,6 +4,7 @@ from application.ports.loyalty_store import LoyaltyStore
 from application.ports.payment_gateway import PaymentGateway
 from application.ports.storage_health import StorageHealth
 from application.usecases.identity import Identity
+from application.usecases.payments import Payments
 from application.usecases.shopping import Shopping
 
 
@@ -12,6 +13,7 @@ class Application:
     storage: StorageHealth
     payment_gateway: PaymentGateway
     shopping: Shopping
+    payments: Payments
     identity: Identity
     loyalty_store: LoyaltyStore
 
