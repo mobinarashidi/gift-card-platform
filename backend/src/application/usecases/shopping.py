@@ -1,0 +1,88 @@
+from uuid import uuid4
+
+from application.ports.shopping_store import ShoppingSession, ShoppingStore
+from domain.catalog import GiftCardProduct
+from domain.ordering import Cart, Order
+
+
+class ResourceNotFound(LookupError):
+    pass
+
+
+class ProductUnavailable(ValueError):
+    pass
+
+
+class Shopping:
+    def __init__(self, store: ShoppingStore) -> None:
+        self._store = store
+
+    def list_products(self) -> list[GiftCardProduct]:
+        with self._store.transaction() as session:
+            return [
+                product for product in session.list_products()
+                if product.can_be_purchased
+            ]
+
+    def create_cart(self) -> Cart:
+        cart = Cart(id=str(uuid4()))
+        with self._store.transaction(write=True) as session:
+            session.save_cart(cart)
+        return cart
+
+    def get_cart(self, cart_id: str) -> Cart:
+        with self._store.transaction() as session:
+            return self._get_cart(session, cart_id)
+
+    def set_cart_quantity(
+        self, cart_id: str, product_id: str, quantity: int
+    ) -> Cart:
+        with self._store.transaction(write=True) as session:
+            cart = self._get_cart(session, cart_id)
+            self._get_available_product(session, product_id)
+            cart = cart.set_quantity(product_id, quantity)
+            session.save_cart(cart)
+            return cart
+
+    def remove_cart_item(self, cart_id: str, product_id: str) -> Cart:
+        with self._store.transaction(write=True) as session:
+            cart = self._get_cart(session, cart_id).remove_item(product_id)
+            session.save_cart(cart)
+            return cart
+
+    def place_order(self, cart_id: str) -> Order:
+        with self._store.transaction(write=True) as session:
+            cart = self._get_cart(session, cart_id)
+            prices = {
+                item.product_id: self._get_available_product(
+                    session, item.product_id
+                ).price
+                for item in cart.items
+            }
+            order = Order.place(str(uuid4()), cart, prices)
+            session.add_order(order)
+            session.save_cart(cart.clear())
+            return order
+
+    def get_order(self, order_id: str) -> Order:
+        with self._store.transaction() as session:
+            order = session.get_order(order_id)
+        if order is None:
+            raise ResourceNotFound("Order not found.")
+        return order
+
+    @staticmethod
+    def _get_cart(session: ShoppingSession, cart_id: str) -> Cart:
+        cart = session.get_cart(cart_id)
+        if cart is None:
+            raise ResourceNotFound("Cart not found.")
+        return cart
+
+    @staticmethod
+    def _get_available_product(
+        session: ShoppingSession, product_id: str
+    ) -> GiftCardProduct:
+        product = session.get_product(product_id)
+        if product is None or not product.can_be_purchased:
+            raise ProductUnavailable("Gift card product is not available.")
+        return product
