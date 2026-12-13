@@ -22,6 +22,9 @@ class OrderDetails:
     total_amount: int
     status: OrderStatus
     cards: tuple[DeliveredCard, ...]
+    points_to_redeem: int
+    discount_amount: int
+    subtotal_amount: int
 
     @classmethod
     def from_order(
@@ -37,4 +40,7 @@ class OrderDetails:
                 )
                 for card in cards
             ),
+            order.points_to_redeem,
+            order.discount_amount,
+            order.subtotal_amount,
         )

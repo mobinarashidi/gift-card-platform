@@ -49,8 +49,14 @@ def create_shopping_router(
     @router.post(
         "/carts/{cart_id}/orders", status_code=status.HTTP_201_CREATED
     )
-    def place_order(cart_id: str, user: UserAccount = owner) -> OrderDetails:
-        order = shopping.place_order(cart_id, user_id=user.id)
+    def place_order(
+        cart_id: str,
+        points_to_redeem: Annotated[int, Body(embed=True, strict=True, ge=0)] = 0,
+        user: UserAccount = owner,
+    ) -> OrderDetails:
+        order = shopping.place_order(
+            cart_id, user_id=user.id, points_to_redeem=points_to_redeem
+        )
         return OrderDetails.from_order(order)
 
     @router.get("/orders/{order_id}")

@@ -19,6 +19,7 @@ from application.usecases.identity import (
 )
 from application.usecases.shopping import ProductUnavailable, ResourceNotFound
 from domain.identity import InvalidUsername, UserAccount
+from domain.loyalty import InsufficientPoints, InvalidPoints
 from domain.ordering import (
     EmptyCart, InvalidOrderAmount, InvalidOrderQuantity, InvalidQuantity,
     OrderNotPayable,
@@ -34,6 +35,8 @@ _ERROR_CODES = {
     LoyaltyStoreUnavailable: status.HTTP_503_SERVICE_UNAVAILABLE,
     InvalidUsername: 422,
     InvalidPassword: 422,
+    InsufficientPoints: status.HTTP_409_CONFLICT,
+    InvalidPoints: 422,
     EmptyCart: status.HTTP_409_CONFLICT,
     ProductUnavailable: status.HTTP_409_CONFLICT,
     InvalidOrderAmount: status.HTTP_409_CONFLICT,

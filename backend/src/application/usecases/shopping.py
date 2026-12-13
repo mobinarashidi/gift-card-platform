@@ -3,6 +3,7 @@ from uuid import uuid4
 from application.ports.shopping_store import ShoppingSession, ShoppingStore
 from application.usecases.order_details import OrderDetails
 from domain.catalog import GiftCardProduct
+from domain.loyalty import LoyaltyAccount
 from domain.ordering import Cart, Order
 
 
@@ -63,7 +64,9 @@ class Shopping:
             session.save_cart(cart)
             return cart
 
-    def place_order(self, cart_id: str, *, user_id: str) -> Order:
+    def place_order(
+        self, cart_id: str, *, user_id: str, points_to_redeem: int = 0
+    ) -> Order:
         with self._store.transaction(write=True) as session:
             cart = self._get_cart(session, cart_id, user_id=user_id)
             prices = {
@@ -72,7 +75,15 @@ class Shopping:
                 ).price
                 for item in cart.items
             }
-            order = Order.place(str(uuid4()), cart, prices)
+            account = (
+                session.get_loyalty_account(user_id)
+                if points_to_redeem else LoyaltyAccount(user_id)
+            )
+            order = Order.place(
+                str(uuid4()), cart, prices,
+                points_to_redeem=points_to_redeem,
+                discount_amount=account.discount_for(points_to_redeem),
+            )
             session.add_order(order)
             session.save_cart(cart.clear())
             return order
