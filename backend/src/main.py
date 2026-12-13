@@ -6,17 +6,24 @@ from typing import TYPE_CHECKING
 from adapters.payments.simulated_payment_gateway import (
     SimulatedPaymentGateway,
 )
+from adapters.persistence.sqlite_shopping_store import SQLiteShoppingStore
 from adapters.persistence.sqlite_storage import SQLiteStorage
 from application.application import Application
+from application.usecases.shopping import Shopping
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
 
 def build_application(database_path: Path) -> Application:
+    storage = SQLiteStorage(database_path)
+    shopping_store = SQLiteShoppingStore(database_path)
+    if storage.is_available():
+        shopping_store.initialize()
     return Application(
-        storage=SQLiteStorage(database_path),
+        storage=storage,
         payment_gateway=SimulatedPaymentGateway(),
+        shopping=Shopping(shopping_store),
     )
 
 
