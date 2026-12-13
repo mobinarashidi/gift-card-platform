@@ -4,9 +4,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterator, Optional
 
+from adapters.persistence.sqlite_loyalty_store import read_account, save_account
 from application.ports.shopping_store import ShoppingStoreUnavailable
 from domain.catalog import GiftCardProduct
 from domain.fulfillment import IssuedGiftCard
+from domain.loyalty import LoyaltyAccount
 from domain.ordering import Cart, CartItem, Order, OrderLine, OrderStatus
 from domain.payments.payment_attempt import PaymentAttempt
 from domain.payments.payment_status import PaymentStatus
@@ -33,7 +35,8 @@ CREATE TABLE IF NOT EXISTS orders (
     id TEXT PRIMARY KEY,
     cart_id TEXT NOT NULL REFERENCES carts(id),
     total_amount INTEGER NOT NULL CHECK (total_amount > 0),
-    status TEXT NOT NULL
+    status TEXT NOT NULL,
+    points_to_redeem INTEGER NOT NULL DEFAULT 0 CHECK (points_to_redeem >= 0)
 );
 CREATE TABLE IF NOT EXISTS order_lines (
     order_id TEXT NOT NULL REFERENCES orders(id),
@@ -79,6 +82,12 @@ class SQLiteShoppingStore:
                 connection.execute(
                     "ALTER TABLE carts ADD COLUMN owner_id TEXT "
                     "REFERENCES user_accounts(id)"
+                )
+            order_columns = connection.execute("PRAGMA table_info(orders)")
+            if not any(column[1] == "points_to_redeem" for column in order_columns):
+                connection.execute(
+                    "ALTER TABLE orders ADD COLUMN points_to_redeem "
+                    "INTEGER NOT NULL DEFAULT 0 CHECK (points_to_redeem >= 0)"
                 )
             connection.executemany(
                 """INSERT INTO gift_card_products (id, title, price, active)
@@ -163,7 +172,8 @@ class SQLiteShoppingSession:
 
     def get_order(self, order_id: str, *, user_id: str) -> Optional[Order]:
         row = self._connection.execute(
-            """SELECT orders.id, orders.cart_id, orders.total_amount, orders.status
+            """SELECT orders.id, orders.cart_id, orders.total_amount,
+                      orders.status, orders.points_to_redeem
                FROM orders JOIN carts ON carts.id = orders.cart_id
                WHERE orders.id = ? AND carts.owner_id = ?""",
             (order_id, user_id),
@@ -181,13 +191,18 @@ class SQLiteShoppingSession:
             items=tuple(OrderLine(**item) for item in items),
             total_amount=row["total_amount"],
             status=OrderStatus(row["status"]),
+            points_to_redeem=row["points_to_redeem"],
         )
 
     def add_order(self, order: Order) -> None:
         self._connection.execute(
-            """INSERT INTO orders (id, cart_id, total_amount, status)
-               VALUES (?, ?, ?, ?)""",
-            (order.id, order.cart_id, order.total_amount, order.status.value),
+            """INSERT INTO orders
+                   (id, cart_id, total_amount, status, points_to_redeem)
+               VALUES (?, ?, ?, ?, ?)""",
+            (
+                order.id, order.cart_id, order.total_amount, order.status.value,
+                order.points_to_redeem,
+            ),
         )
         self._connection.executemany(
             """INSERT INTO order_lines (
@@ -281,3 +296,9 @@ class SQLiteShoppingSession:
             )
             for row in rows
         )
+
+    def get_loyalty_account(self, user_id: str) -> LoyaltyAccount:
+        return read_account(self._connection, user_id)
+
+    def save_loyalty_account(self, account: LoyaltyAccount) -> None:
+        save_account(self._connection, account)

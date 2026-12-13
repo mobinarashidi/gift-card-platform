@@ -3,6 +3,7 @@ from typing import Optional, Protocol
 
 from domain.catalog import GiftCardProduct
 from domain.fulfillment import IssuedGiftCard
+from domain.loyalty import LoyaltyAccount
 from domain.ordering import Cart, Order
 from domain.payments.payment_attempt import PaymentAttempt
 
@@ -29,6 +30,8 @@ class ShoppingSession(Protocol):
     def save_attempt(self, attempt: PaymentAttempt) -> None: ...
     def add_cards(self, cards: tuple[IssuedGiftCard, ...]) -> None: ...
     def list_cards(self, order_id: str) -> tuple[IssuedGiftCard, ...]: ...
+    def get_loyalty_account(self, user_id: str) -> LoyaltyAccount: ...
+    def save_loyalty_account(self, account: LoyaltyAccount) -> None: ...
 
 
 class ShoppingStore(Protocol):
