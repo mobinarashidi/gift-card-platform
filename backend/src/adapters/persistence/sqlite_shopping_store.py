@@ -1,0 +1,161 @@
+import sqlite3
+from contextlib import closing, contextmanager
+from pathlib import Path
+from typing import Iterator, Optional
+
+from application.ports.shopping_store import ShoppingStoreUnavailable
+from domain.catalog import GiftCardProduct
+from domain.ordering import Cart, CartItem, Order, OrderLine, OrderStatus
+
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS gift_card_products (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    price INTEGER NOT NULL CHECK (price > 0),
+    active INTEGER NOT NULL CHECK (active IN (0, 1))
+);
+CREATE TABLE IF NOT EXISTS carts (id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS cart_items (
+    cart_id TEXT NOT NULL REFERENCES carts(id),
+    product_id TEXT NOT NULL REFERENCES gift_card_products(id),
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    PRIMARY KEY (cart_id, product_id)
+);
+CREATE TABLE IF NOT EXISTS orders (
+    id TEXT PRIMARY KEY,
+    cart_id TEXT NOT NULL REFERENCES carts(id),
+    total_amount INTEGER NOT NULL CHECK (total_amount > 0),
+    status TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS order_lines (
+    order_id TEXT NOT NULL REFERENCES orders(id),
+    product_id TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    unit_price INTEGER NOT NULL CHECK (unit_price > 0),
+    PRIMARY KEY (order_id, product_id)
+);
+"""
+
+
+class SQLiteShoppingStore:
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def initialize(self) -> None:
+        with closing(sqlite3.connect(self._path)) as connection, connection:
+            connection.executescript(_SCHEMA)
+            connection.executemany(
+                """INSERT INTO gift_card_products (id, title, price, active)
+                   VALUES (?, ?, ?, 1) ON CONFLICT (id) DO NOTHING""",
+                [
+                    ("bookshop-card", "Bookshop Gift Card", 100_000),
+                    ("coffee-card", "Coffee Gift Card", 50_000),
+                ],
+            )
+
+    @contextmanager
+    def transaction(
+        self, *, write: bool = False
+    ) -> Iterator["SQLiteShoppingSession"]:
+        try:
+            with closing(sqlite3.connect(self._path)) as connection, connection:
+                connection.row_factory = sqlite3.Row
+                connection.execute("PRAGMA foreign_keys = ON")
+                connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                yield SQLiteShoppingSession(connection)
+        except sqlite3.Error as error:
+            raise ShoppingStoreUnavailable("Storage is unavailable.") from error
+
+
+class SQLiteShoppingSession:
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+
+    def list_products(self) -> list[GiftCardProduct]:
+        rows = self._connection.execute(
+            """SELECT id, title, price, active FROM gift_card_products
+               ORDER BY id"""
+        )
+        return [
+            GiftCardProduct(
+                row["id"], row["title"], row["price"], bool(row["active"])
+            )
+            for row in rows
+        ]
+
+    def get_product(self, product_id: str) -> Optional[GiftCardProduct]:
+        row = self._connection.execute(
+            """SELECT id, title, price, active FROM gift_card_products
+               WHERE id = ?""",
+            (product_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return GiftCardProduct(
+            row["id"], row["title"], row["price"], bool(row["active"])
+        )
+
+    def get_cart(self, cart_id: str) -> Optional[Cart]:
+        row = self._connection.execute(
+            "SELECT id FROM carts WHERE id = ?", (cart_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        items = self._connection.execute(
+            """SELECT product_id, quantity FROM cart_items WHERE cart_id = ?
+               ORDER BY rowid""",
+            (cart_id,),
+        )
+        return Cart(cart_id, tuple(CartItem(**item) for item in items))
+
+    def save_cart(self, cart: Cart) -> None:
+        self._connection.execute(
+            "INSERT INTO carts (id) VALUES (?) ON CONFLICT (id) DO NOTHING",
+            (cart.id,),
+        )
+        self._connection.execute(
+            "DELETE FROM cart_items WHERE cart_id = ?", (cart.id,)
+        )
+        self._connection.executemany(
+            """INSERT INTO cart_items (cart_id, product_id, quantity)
+               VALUES (?, ?, ?)""",
+            [(cart.id, item.product_id, item.quantity) for item in cart.items],
+        )
+
+    def get_order(self, order_id: str) -> Optional[Order]:
+        row = self._connection.execute(
+            "SELECT id, cart_id, total_amount, status FROM orders WHERE id = ?",
+            (order_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        items = self._connection.execute(
+            """SELECT product_id, quantity, unit_price FROM order_lines
+               WHERE order_id = ? ORDER BY rowid""",
+            (order_id,),
+        )
+        return Order(
+            id=row["id"],
+            cart_id=row["cart_id"],
+            items=tuple(OrderLine(**item) for item in items),
+            total_amount=row["total_amount"],
+            status=OrderStatus(row["status"]),
+        )
+
+    def add_order(self, order: Order) -> None:
+        self._connection.execute(
+            """INSERT INTO orders (id, cart_id, total_amount, status)
+               VALUES (?, ?, ?, ?)""",
+            (order.id, order.cart_id, order.total_amount, order.status.value),
+        )
+        self._connection.executemany(
+            """INSERT INTO order_lines (
+                   order_id, product_id, quantity, unit_price
+               )
+               VALUES (?, ?, ?, ?)""",
+            [
+                (order.id, item.product_id, item.quantity, item.unit_price)
+                for item in order.items
+            ],
+        )
