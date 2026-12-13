@@ -81,10 +81,20 @@ class Order:
     items: tuple[OrderLine, ...]
     total_amount: int
     status: OrderStatus
+    points_to_redeem: int = 0
+
+    @property
+    def subtotal_amount(self) -> int:
+        return sum(item.quantity * item.unit_price for item in self.items)
+
+    @property
+    def discount_amount(self) -> int:
+        return self.subtotal_amount - self.total_amount
 
     @classmethod
     def place(
-        cls, order_id: str, cart: Cart, unit_prices: dict[str, int]
+        cls, order_id: str, cart: Cart, unit_prices: dict[str, int],
+        *, points_to_redeem: int = 0, discount_amount: int = 0,
     ) -> "Order":
         if not cart.items:
             raise EmptyCart("Cannot place an order from an empty cart.")
@@ -92,11 +102,17 @@ class Order:
             OrderLine(item.product_id, item.quantity, unit_prices[item.product_id])
             for item in cart.items
         )
-        total = sum(item.quantity * item.unit_price for item in items)
+        subtotal = sum(item.quantity * item.unit_price for item in items)
+        if not 0 <= discount_amount < subtotal:
+            raise InvalidOrderAmount(
+                "The discount must leave a positive amount to pay."
+            )
+        total = subtotal - discount_amount
         if total > MAX_ORDER_AMOUNT:
             raise InvalidOrderAmount("Order total exceeds the supported amount.")
         order = cls(
-            order_id, cart.id, items, total, OrderStatus.PENDING_PAYMENT
+            order_id, cart.id, items, total, OrderStatus.PENDING_PAYMENT,
+            points_to_redeem,
         )
         order.ensure_payable()
         return order
