@@ -1,11 +1,15 @@
 import sqlite3
 from contextlib import closing, contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Iterator, Optional
 
 from application.ports.shopping_store import ShoppingStoreUnavailable
 from domain.catalog import GiftCardProduct
+from domain.fulfillment import IssuedGiftCard
 from domain.ordering import Cart, CartItem, Order, OrderLine, OrderStatus
+from domain.payments.payment_attempt import PaymentAttempt
+from domain.payments.payment_status import PaymentStatus
 
 
 _SCHEMA = """
@@ -37,6 +41,26 @@ CREATE TABLE IF NOT EXISTS order_lines (
     quantity INTEGER NOT NULL CHECK (quantity > 0),
     unit_price INTEGER NOT NULL CHECK (unit_price > 0),
     PRIMARY KEY (order_id, product_id)
+);
+CREATE TABLE IF NOT EXISTS payment_attempts (
+    id TEXT PRIMARY KEY,
+    order_id TEXT NOT NULL REFERENCES orders(id),
+    amount INTEGER NOT NULL CHECK (amount > 0),
+    status TEXT NOT NULL CHECK (status IN ('pending', 'succeeded', 'failed')),
+    gateway_reference TEXT UNIQUE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_pending_attempt_per_order
+ON payment_attempts (order_id) WHERE status = 'pending';
+
+CREATE TABLE IF NOT EXISTS issued_gift_cards (
+    code TEXT PRIMARY KEY,
+    order_id TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    unit_number INTEGER NOT NULL CHECK (unit_number > 0),
+    expires_at TEXT NOT NULL,
+    UNIQUE (order_id, product_id, unit_number),
+    FOREIGN KEY (order_id, product_id)
+        REFERENCES order_lines (order_id, product_id)
 );
 """
 
@@ -174,4 +198,86 @@ class SQLiteShoppingSession:
                 (order.id, item.product_id, item.quantity, item.unit_price)
                 for item in order.items
             ],
+        )
+
+    def save_order_status(self, order: Order) -> None:
+        self._connection.execute(
+            "UPDATE orders SET status = ? WHERE id = ?",
+            (order.status.value, order.id),
+        )
+
+    def list_attempts(self, order_id: str) -> list[PaymentAttempt]:
+        rows = self._connection.execute(
+            """SELECT id, order_id, amount, status, gateway_reference
+               FROM payment_attempts WHERE order_id = ? ORDER BY rowid""",
+            (order_id,),
+        )
+        return [self._payment_attempt(row) for row in rows]
+
+    def has_pending_attempt(self, order_id: str) -> bool:
+        row = self._connection.execute(
+            """SELECT 1 FROM payment_attempts
+               WHERE order_id = ? AND status = 'pending'""",
+            (order_id,),
+        ).fetchone()
+        return row is not None
+
+    def get_attempt(
+        self, order_id: str, attempt_id: str
+    ) -> Optional[PaymentAttempt]:
+        row = self._connection.execute(
+            """SELECT id, order_id, amount, status, gateway_reference
+               FROM payment_attempts WHERE id = ? AND order_id = ?""",
+            (attempt_id, order_id),
+        ).fetchone()
+        return self._payment_attempt(row) if row is not None else None
+
+    @staticmethod
+    def _payment_attempt(row: sqlite3.Row) -> PaymentAttempt:
+        return PaymentAttempt(
+            id=row["id"], order_id=row["order_id"], amount=row["amount"],
+            status=PaymentStatus(row["status"]),
+            gateway_reference=row["gateway_reference"],
+        )
+
+    def add_attempt(self, attempt: PaymentAttempt) -> None:
+        self._connection.execute(
+            """INSERT INTO payment_attempts (id, order_id, amount, status)
+               VALUES (?, ?, ?, ?)""",
+            (attempt.id, attempt.order_id, attempt.amount, attempt.status.value),
+        )
+
+    def save_attempt(self, attempt: PaymentAttempt) -> None:
+        self._connection.execute(
+            """UPDATE payment_attempts SET status = ?, gateway_reference = ?
+               WHERE id = ?""",
+            (attempt.status.value, attempt.gateway_reference, attempt.id),
+        )
+
+    def add_cards(self, cards: tuple[IssuedGiftCard, ...]) -> None:
+        self._connection.executemany(
+            """INSERT INTO issued_gift_cards
+                   (code, order_id, product_id, unit_number, expires_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            [
+                (card.code, card.order_id, card.product_id, card.unit_number,
+                 card.expires_at.isoformat())
+                for card in cards
+            ],
+        )
+
+    def list_cards(self, order_id: str) -> tuple[IssuedGiftCard, ...]:
+        rows = self._connection.execute(
+            """SELECT code, order_id, product_id, unit_number, expires_at
+               FROM issued_gift_cards WHERE order_id = ?
+               ORDER BY product_id, unit_number""",
+            (order_id,),
+        )
+        return tuple(
+            IssuedGiftCard(
+                code=row["code"], order_id=row["order_id"],
+                product_id=row["product_id"], unit_number=row["unit_number"],
+                expires_at=datetime.fromisoformat(row["expires_at"]),
+            )
+            for row in rows
         )
