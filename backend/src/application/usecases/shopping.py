@@ -24,35 +24,38 @@ class Shopping:
                 if product.can_be_purchased
             ]
 
-    def create_cart(self) -> Cart:
-        cart = Cart(id=str(uuid4()))
+    def create_cart(self, *, user_id: str) -> Cart:
+        cart = Cart(id=str(uuid4()), owner_id=user_id)
         with self._store.transaction(write=True) as session:
-            session.save_cart(cart)
+            session.add_cart(cart)
         return cart
 
-    def get_cart(self, cart_id: str) -> Cart:
+    def get_cart(self, cart_id: str, *, user_id: str) -> Cart:
         with self._store.transaction() as session:
-            return self._get_cart(session, cart_id)
+            return self._get_cart(session, cart_id, user_id=user_id)
 
     def set_cart_quantity(
-        self, cart_id: str, product_id: str, quantity: int
+        self, cart_id: str, product_id: str, quantity: int, *, user_id: str
     ) -> Cart:
         with self._store.transaction(write=True) as session:
-            cart = self._get_cart(session, cart_id)
+            cart = self._get_cart(session, cart_id, user_id=user_id)
             self._get_available_product(session, product_id)
             cart = cart.set_quantity(product_id, quantity)
             session.save_cart(cart)
             return cart
 
-    def remove_cart_item(self, cart_id: str, product_id: str) -> Cart:
+    def remove_cart_item(
+        self, cart_id: str, product_id: str, *, user_id: str
+    ) -> Cart:
         with self._store.transaction(write=True) as session:
-            cart = self._get_cart(session, cart_id).remove_item(product_id)
+            cart = self._get_cart(session, cart_id, user_id=user_id)
+            cart = cart.remove_item(product_id)
             session.save_cart(cart)
             return cart
 
-    def place_order(self, cart_id: str) -> Order:
+    def place_order(self, cart_id: str, *, user_id: str) -> Order:
         with self._store.transaction(write=True) as session:
-            cart = self._get_cart(session, cart_id)
+            cart = self._get_cart(session, cart_id, user_id=user_id)
             prices = {
                 item.product_id: self._get_available_product(
                     session, item.product_id
@@ -64,16 +67,18 @@ class Shopping:
             session.save_cart(cart.clear())
             return order
 
-    def get_order(self, order_id: str) -> Order:
+    def get_order(self, order_id: str, *, user_id: str) -> Order:
         with self._store.transaction() as session:
-            order = session.get_order(order_id)
+            order = session.get_order(order_id, user_id=user_id)
         if order is None:
             raise ResourceNotFound("Order not found.")
         return order
 
     @staticmethod
-    def _get_cart(session: ShoppingSession, cart_id: str) -> Cart:
-        cart = session.get_cart(cart_id)
+    def _get_cart(
+        session: ShoppingSession, cart_id: str, *, user_id: str
+    ) -> Cart:
+        cart = session.get_cart(cart_id, user_id=user_id)
         if cart is None:
             raise ResourceNotFound("Cart not found.")
         return cart

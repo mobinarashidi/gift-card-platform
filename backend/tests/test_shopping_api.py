@@ -18,6 +18,17 @@ class ShoppingApiTests(unittest.IsolatedAsyncioTestCase):
         self.database_path = Path(directory.name) / "gift_cards.sqlite3"
         self.client = self._new_client()
         self.addAsyncCleanup(self.client.aclose)
+        credentials = {
+            "username": "shopper",
+            "password": "a long shopping passphrase",
+        }
+        registered = await self.client.post("/auth/register", json=credentials)
+        self.assertEqual(registered.status_code, 201)
+        login = await self.client.post("/auth/login", json=credentials)
+        self.assertEqual(login.status_code, 200)
+        self.client.headers["Authorization"] = (
+            f'Bearer {login.json()["access_token"]}'
+        )
 
     def _new_client(self) -> AsyncClient:
         with patch.dict(os.environ, {"GIFT_CARD_DB_PATH": str(self.database_path)}):
@@ -78,6 +89,7 @@ class ShoppingApiTests(unittest.IsolatedAsyncioTestCase):
 
         self._change_product(price=80_000)
         async with self._new_client() as restarted:
+            restarted.headers["Authorization"] = self.client.headers["Authorization"]
             catalog = (await restarted.get("/catalog")).json()
             coffee_card = next(item for item in catalog if item["id"] == "coffee-card")
             self.assertEqual(coffee_card["price"], 80_000)

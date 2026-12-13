@@ -31,6 +31,7 @@ class CartItem:
 @dataclass(frozen=True)
 class Cart:
     id: str
+    owner_id: str
     items: tuple[CartItem, ...] = ()
 
     def set_quantity(self, product_id: str, quantity: int) -> "Cart":

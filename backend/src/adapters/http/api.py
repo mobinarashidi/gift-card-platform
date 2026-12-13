@@ -1,15 +1,33 @@
-from fastapi import FastAPI, Request, Response, status
+from fastapi import Depends, FastAPI, Request, Response, status
 from fastapi.responses import JSONResponse
 
+from adapters.http.identity import create_current_user, create_identity_router
 from adapters.http.shopping import create_shopping_router
-
 from application.application import Application
+from application.ports.identity_store import (
+    UsernameAlreadyRegistered,
+    IdentityStoreUnavailable,
+)
+from application.ports.loyalty_store import LoyaltyStoreUnavailable
 from application.ports.shopping_store import ShoppingStoreUnavailable
+from application.usecases.identity import (
+    AuthenticationRequired,
+    InvalidCredentials,
+    InvalidPassword,
+)
 from application.usecases.shopping import ProductUnavailable, ResourceNotFound
+from domain.identity import InvalidUsername, UserAccount
 from domain.ordering import EmptyCart, InvalidOrderAmount, InvalidQuantity
 
 
 _ERROR_CODES = {
+    AuthenticationRequired: status.HTTP_401_UNAUTHORIZED,
+    InvalidCredentials: status.HTTP_401_UNAUTHORIZED,
+    UsernameAlreadyRegistered: status.HTTP_409_CONFLICT,
+    IdentityStoreUnavailable: status.HTTP_503_SERVICE_UNAVAILABLE,
+    LoyaltyStoreUnavailable: status.HTTP_503_SERVICE_UNAVAILABLE,
+    InvalidUsername: 422,
+    InvalidPassword: 422,
     EmptyCart: status.HTTP_409_CONFLICT,
     ProductUnavailable: status.HTTP_409_CONFLICT,
     InvalidOrderAmount: status.HTTP_409_CONFLICT,
@@ -19,17 +37,28 @@ _ERROR_CODES = {
 }
 
 
-def shopping_error(_request: Request, error: Exception) -> JSONResponse:
+def api_error(_request: Request, error: Exception) -> JSONResponse:
+    headers = {"WWW-Authenticate": "Bearer"} if isinstance(
+        error, AuthenticationRequired
+    ) else None
     return JSONResponse(
-        status_code=_ERROR_CODES[type(error)], content={"detail": str(error)}
+        status_code=_ERROR_CODES[type(error)],
+        content={"detail": str(error)},
+        headers=headers,
     )
 
 
 def create_http_app(application: Application) -> FastAPI:
     app = FastAPI(title="Gift Card Platform")
-    app.include_router(create_shopping_router(application.shopping))
+    current_user = create_current_user(application.identity)
+    app.include_router(create_identity_router(application.identity))
+    app.include_router(create_shopping_router(application.shopping, current_user))
     for error_type in _ERROR_CODES:
-        app.add_exception_handler(error_type, shopping_error)
+        app.add_exception_handler(error_type, api_error)
+
+    @app.get("/loyalty/me", tags=["loyalty"])
+    def loyalty(user: UserAccount = Depends(current_user)) -> dict[str, int]:
+        return {"available_points": application.available_points(user.id)}
 
     @app.get(
         "/health",
