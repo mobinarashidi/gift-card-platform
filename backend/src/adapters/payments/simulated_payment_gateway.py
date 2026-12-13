@@ -1,3 +1,4 @@
+from application.ports.payment_gateway import GatewayMismatch
 from domain.payments.payment_status import PaymentStatus
 
 
@@ -17,3 +18,8 @@ class SimulatedPaymentGateway:
         if reference not in self._amounts:
             raise KeyError(reference)
         return self._status
+
+    def verify_payment(self, reference: str, amount: int) -> PaymentStatus:
+        if self._amounts.get(reference) != amount:
+            raise GatewayMismatch("The gateway amount does not match the attempt.")
+        return self.get_status(reference)
