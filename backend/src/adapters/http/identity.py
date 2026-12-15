@@ -30,8 +30,9 @@ def create_identity_router(identity: Identity) -> APIRouter:
     def register(
         username: Annotated[str, Body(max_length=254)],
         password: Annotated[str, Body()],
-    ) -> UserAccount:
-        return identity.register(username, password)
+    ) -> dict[str, str]:
+        account = identity.register(username, password)
+        return {"id": account.id, "username": account.username}
 
     @router.post("/login")
     def login(
