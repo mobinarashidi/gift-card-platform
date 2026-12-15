@@ -1,6 +1,7 @@
 from typing import Optional, Protocol
 
 from domain.identity import UserAccount
+from domain.wallet import WalletAccount
 
 
 class UsernameAlreadyRegistered(ValueError):
@@ -12,7 +13,9 @@ class IdentityStoreUnavailable(RuntimeError):
 
 
 class IdentityStore(Protocol):
-    def add_user(self, user: UserAccount, password_hash: str) -> None: ...
+    def add_user(
+        self, user: UserAccount, password_hash: str, *, welcome_wallet: WalletAccount
+    ) -> None: ...
 
     def get_credentials(
         self, username: str

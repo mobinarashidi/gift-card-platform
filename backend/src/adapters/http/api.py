@@ -4,6 +4,7 @@ from fastapi.responses import JSONResponse
 from adapters.http.identity import create_current_user, create_identity_router
 from adapters.http.payments import create_payment_router
 from adapters.http.shopping import create_shopping_router
+from adapters.http.wallet import create_wallet_router
 from application.application import Application
 from application.ports.identity_store import (
     UsernameAlreadyRegistered,
@@ -17,11 +18,14 @@ from application.usecases.identity import (
     InvalidCredentials,
     InvalidPassword,
 )
-from application.usecases.shopping import ProductUnavailable, ResourceNotFound
+from application.order_access import ProductUnavailable, ResourceNotFound
 from domain.identity import InvalidUsername, UserAccount
-from domain.loyalty import InsufficientPoints, InvalidPoints
+from domain.loyalty import (
+    InsufficientPoints, InvalidPoints, MAX_LOYALTY_DISCOUNT_PERCENT,
+    MIN_PAYMENT_AFTER_DISCOUNT, TOMANS_PER_EARNED_POINT, TOMANS_PER_REDEEMED_POINT,
+)
 from domain.ordering import (
-    EmptyCart, InvalidOrderAmount, InvalidOrderQuantity, InvalidQuantity,
+    EmptyCart, InvalidGiftNote, InvalidGiftRecipient, InvalidOrderAmount, InvalidOrderQuantity, InvalidQuantity,
     OrderNotPayable,
 )
 from domain.payments.payment_attempt import PaymentConflict
@@ -37,6 +41,8 @@ _ERROR_CODES = {
     InvalidPassword: 422,
     InsufficientPoints: status.HTTP_409_CONFLICT,
     InvalidPoints: 422,
+    InvalidGiftNote: 422,
+    InvalidGiftRecipient: 422,
     EmptyCart: status.HTTP_409_CONFLICT,
     ProductUnavailable: status.HTTP_409_CONFLICT,
     InvalidOrderAmount: status.HTTP_409_CONFLICT,
@@ -67,8 +73,18 @@ def create_http_app(application: Application) -> FastAPI:
     app.include_router(create_identity_router(application.identity))
     app.include_router(create_payment_router(application.payments, current_user))
     app.include_router(create_shopping_router(application.shopping, current_user))
+    app.include_router(create_wallet_router(application.wallet, current_user))
     for error_type in _ERROR_CODES:
         app.add_exception_handler(error_type, api_error)
+
+    @app.get("/loyalty/policy", tags=["loyalty"])
+    def loyalty_policy() -> dict[str, int]:
+        return {
+            "tomans_per_earned_point": TOMANS_PER_EARNED_POINT,
+            "tomans_per_redeemed_point": TOMANS_PER_REDEEMED_POINT,
+            "max_discount_percent": MAX_LOYALTY_DISCOUNT_PERCENT,
+            "min_payment_after_discount": MIN_PAYMENT_AFTER_DISCOUNT,
+        }
 
     @app.get("/loyalty/me", tags=["loyalty"])
     def loyalty(user: UserAccount = Depends(current_user)) -> dict[str, int]:

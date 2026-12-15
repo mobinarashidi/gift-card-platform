@@ -3,11 +3,13 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Iterator, Optional
 
+from adapters.persistence.sqlite_wallet import save_wallet
 from application.ports.identity_store import (
     UsernameAlreadyRegistered,
     IdentityStoreUnavailable,
 )
 from domain.identity import UserAccount
+from domain.wallet import WalletAccount
 
 
 _SCHEMA = """
@@ -48,7 +50,9 @@ class SQLiteIdentityStore:
                     "ALTER TABLE user_accounts RENAME COLUMN email TO username"
                 )
 
-    def add_user(self, user: UserAccount, password_hash: str) -> None:
+    def add_user(
+        self, user: UserAccount, password_hash: str, *, welcome_wallet: WalletAccount
+    ) -> None:
         with self._connection() as connection:
             result = connection.execute(
                 """INSERT INTO user_accounts (id, username, password_hash)
@@ -57,6 +61,7 @@ class SQLiteIdentityStore:
             )
             if result.rowcount == 0:
                 raise UsernameAlreadyRegistered("Username is already registered.")
+            save_wallet(connection, welcome_wallet)
 
     def get_credentials(self, username: str) -> Optional[tuple[UserAccount, str]]:
         with self._connection() as connection:

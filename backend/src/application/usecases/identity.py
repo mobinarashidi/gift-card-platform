@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from application.ports.identity_store import IdentityStore, PasswordHasher
 from domain.identity import UserAccount, normalize_username
+from domain.wallet import WELCOME_CREDIT, WalletAccount
 
 
 class InvalidCredentials(ValueError):
@@ -31,7 +32,10 @@ class Identity:
         if not 15 <= len(password) <= 128:
             raise InvalidPassword("Password must contain 15 to 128 characters.")
         user = UserAccount.register(str(uuid4()), username)
-        self._store.add_user(user, self._passwords.hash_password(password))
+        self._store.add_user(
+            user, self._passwords.hash_password(password),
+            welcome_wallet=WalletAccount(user.id, WELCOME_CREDIT),
+        )
         return user
 
     def login(self, username: str, password: str) -> str:

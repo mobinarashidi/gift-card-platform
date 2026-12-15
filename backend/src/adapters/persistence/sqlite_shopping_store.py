@@ -1,10 +1,12 @@
 import sqlite3
 from contextlib import closing, contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator, Optional
 
 from adapters.persistence.sqlite_loyalty_store import read_account, save_account
+from adapters.persistence.sqlite_wallet import save_wallet
+from application.order_details import OrderSummary, PurchasedCard
 from application.ports.shopping_store import ShoppingStoreUnavailable
 from domain.catalog import GiftCardProduct
 from domain.fulfillment import IssuedGiftCard
@@ -12,6 +14,7 @@ from domain.loyalty import LoyaltyAccount
 from domain.ordering import Cart, CartItem, Order, OrderLine, OrderStatus
 from domain.payments.payment_attempt import PaymentAttempt
 from domain.payments.payment_status import PaymentStatus
+from domain.wallet import WalletAccount
 
 
 _SCHEMA = """
@@ -19,7 +22,8 @@ CREATE TABLE IF NOT EXISTS gift_card_products (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
     price INTEGER NOT NULL CHECK (price > 0),
-    active INTEGER NOT NULL CHECK (active IN (0, 1))
+    active INTEGER NOT NULL CHECK (active IN (0, 1)),
+    sale_ends_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS carts (
     id TEXT PRIMARY KEY,
@@ -36,13 +40,18 @@ CREATE TABLE IF NOT EXISTS orders (
     cart_id TEXT NOT NULL REFERENCES carts(id),
     total_amount INTEGER NOT NULL CHECK (total_amount > 0),
     status TEXT NOT NULL,
-    points_to_redeem INTEGER NOT NULL DEFAULT 0 CHECK (points_to_redeem >= 0)
+    points_to_redeem INTEGER NOT NULL DEFAULT 0 CHECK (points_to_redeem >= 0),
+    gift_note TEXT,
+    gift_recipient TEXT,
+    gift_note_fee INTEGER NOT NULL DEFAULT 0 CHECK (gift_note_fee >= 0)
 );
 CREATE TABLE IF NOT EXISTS order_lines (
     order_id TEXT NOT NULL REFERENCES orders(id),
     product_id TEXT NOT NULL,
     quantity INTEGER NOT NULL CHECK (quantity > 0),
     unit_price INTEGER NOT NULL CHECK (unit_price > 0),
+    design_id TEXT NOT NULL DEFAULT 'standard',
+    design_fee INTEGER NOT NULL DEFAULT 0 CHECK (design_fee >= 0),
     PRIMARY KEY (order_id, product_id)
 );
 CREATE TABLE IF NOT EXISTS payment_attempts (
@@ -54,6 +63,16 @@ CREATE TABLE IF NOT EXISTS payment_attempts (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_pending_attempt_per_order
 ON payment_attempts (order_id) WHERE status = 'pending';
+
+CREATE TABLE IF NOT EXISTS wallet_accounts (
+    user_id TEXT PRIMARY KEY REFERENCES user_accounts(id),
+    balance INTEGER NOT NULL CHECK (balance >= 0)
+);
+CREATE TABLE IF NOT EXISTS wallet_demo_top_ups (
+    user_id TEXT NOT NULL REFERENCES user_accounts(id),
+    request_id TEXT NOT NULL,
+    PRIMARY KEY (user_id, request_id)
+);
 
 CREATE TABLE IF NOT EXISTS issued_gift_cards (
     code TEXT PRIMARY KEY,
@@ -83,18 +102,53 @@ class SQLiteShoppingStore:
                     "ALTER TABLE carts ADD COLUMN owner_id TEXT "
                     "REFERENCES user_accounts(id)"
                 )
-            order_columns = connection.execute("PRAGMA table_info(orders)")
-            if not any(column[1] == "points_to_redeem" for column in order_columns):
+            order_columns = {
+                column[1] for column in connection.execute("PRAGMA table_info(orders)")
+            }
+            if "points_to_redeem" not in order_columns:
                 connection.execute(
                     "ALTER TABLE orders ADD COLUMN points_to_redeem "
                     "INTEGER NOT NULL DEFAULT 0 CHECK (points_to_redeem >= 0)"
                 )
+            if "gift_note" not in order_columns:
+                connection.execute("ALTER TABLE orders ADD COLUMN gift_note TEXT")
+            if "gift_recipient" not in order_columns:
+                connection.execute("ALTER TABLE orders ADD COLUMN gift_recipient TEXT")
+            if "gift_note_fee" not in order_columns:
+                connection.execute(
+                    "ALTER TABLE orders ADD COLUMN gift_note_fee "
+                    "INTEGER NOT NULL DEFAULT 0 CHECK (gift_note_fee >= 0)"
+                )
+            order_line_columns = {
+                column[1] for column in connection.execute("PRAGMA table_info(order_lines)")
+            }
+            if "design_id" not in order_line_columns:
+                connection.execute(
+                    "ALTER TABLE order_lines ADD COLUMN design_id TEXT NOT NULL DEFAULT 'standard'"
+                )
+            if "design_fee" not in order_line_columns:
+                connection.execute(
+                    "ALTER TABLE order_lines ADD COLUMN design_fee "
+                    "INTEGER NOT NULL DEFAULT 0 CHECK (design_fee >= 0)"
+                )
+            now = datetime.now(timezone.utc)
+            future = (now + timedelta(days=365)).isoformat()
+            past = (now - timedelta(days=1)).isoformat()
+            product_columns = connection.execute("PRAGMA table_info(gift_card_products)")
+            if not any(column[1] == "sale_ends_at" for column in product_columns):
+                connection.execute(
+                    "ALTER TABLE gift_card_products ADD COLUMN sale_ends_at TEXT"
+                )
+                connection.execute(
+                    "UPDATE gift_card_products SET sale_ends_at = ?", (future,)
+                )
             connection.executemany(
-                """INSERT INTO gift_card_products (id, title, price, active)
-                   VALUES (?, ?, ?, 1) ON CONFLICT (id) DO NOTHING""",
+                """INSERT INTO gift_card_products (id, title, price, active, sale_ends_at)
+                   VALUES (?, ?, ?, 1, ?) ON CONFLICT (id) DO NOTHING""",
                 [
-                    ("bookshop-card", "Bookshop Gift Card", 100_000),
-                    ("coffee-card", "Coffee Gift Card", 50_000),
+                    ("bookshop-card", "Bookshop Gift Card", 100_000, future),
+                    ("coffee-card", "Coffee Gift Card", 50_000, future),
+                    ("demo-expired-card", "Cinema Gift Card", 75_000, past),
                 ],
             )
 
@@ -118,26 +172,24 @@ class SQLiteShoppingSession:
 
     def list_products(self) -> list[GiftCardProduct]:
         rows = self._connection.execute(
-            """SELECT id, title, price, active FROM gift_card_products
+            """SELECT id, title, price, active, sale_ends_at FROM gift_card_products
                ORDER BY id"""
         )
-        return [
-            GiftCardProduct(
-                row["id"], row["title"], row["price"], bool(row["active"])
-            )
-            for row in rows
-        ]
+        return [self._product(row) for row in rows]
 
     def get_product(self, product_id: str) -> Optional[GiftCardProduct]:
         row = self._connection.execute(
-            """SELECT id, title, price, active FROM gift_card_products
-               WHERE id = ?""",
+            """SELECT id, title, price, active, sale_ends_at
+               FROM gift_card_products WHERE id = ?""",
             (product_id,),
         ).fetchone()
-        if row is None:
-            return None
+        return self._product(row) if row is not None else None
+
+    @staticmethod
+    def _product(row: sqlite3.Row) -> GiftCardProduct:
         return GiftCardProduct(
-            row["id"], row["title"], row["price"], bool(row["active"])
+            row["id"], row["title"], row["price"], bool(row["active"]),
+            datetime.fromisoformat(row["sale_ends_at"]),
         )
 
     def get_cart(self, cart_id: str, *, user_id: str) -> Optional[Cart]:
@@ -152,7 +204,10 @@ class SQLiteShoppingSession:
                ORDER BY rowid""",
             (cart_id,),
         )
-        return Cart(cart_id, user_id, tuple(CartItem(**item) for item in items))
+        return Cart(cart_id, user_id, tuple(
+            CartItem(row["product_id"], row["quantity"])
+            for row in items
+        ))
 
     def add_cart(self, cart: Cart) -> None:
         self._connection.execute(
@@ -170,10 +225,28 @@ class SQLiteShoppingSession:
             [(cart.id, item.product_id, item.quantity) for item in cart.items],
         )
 
+    def list_orders(self, user_id: str) -> list[OrderSummary]:
+        rows = self._connection.execute(
+            """SELECT orders.id, orders.status, orders.total_amount,
+                      SUM(order_lines.quantity) AS card_count
+               FROM carts
+               JOIN orders ON orders.cart_id = carts.id
+               JOIN order_lines ON order_lines.order_id = orders.id
+               WHERE carts.owner_id = ?
+               GROUP BY orders.rowid
+               ORDER BY orders.rowid DESC""",
+            (user_id,),
+        )
+        return [
+            OrderSummary(row["id"], OrderStatus(row["status"]), row["total_amount"], row["card_count"])
+            for row in rows
+        ]
+
     def get_order(self, order_id: str, *, user_id: str) -> Optional[Order]:
         row = self._connection.execute(
             """SELECT orders.id, orders.cart_id, orders.total_amount,
-                      orders.status, orders.points_to_redeem
+                      orders.status, orders.points_to_redeem,
+                      orders.gift_note, orders.gift_note_fee, orders.gift_recipient
                FROM orders JOIN carts ON carts.id = orders.cart_id
                WHERE orders.id = ? AND carts.owner_id = ?""",
             (order_id, user_id),
@@ -181,27 +254,35 @@ class SQLiteShoppingSession:
         if row is None:
             return None
         items = self._connection.execute(
-            """SELECT product_id, quantity, unit_price FROM order_lines
+            """SELECT product_id, quantity, unit_price, design_id, design_fee FROM order_lines
                WHERE order_id = ? ORDER BY rowid""",
             (order_id,),
         )
         return Order(
             id=row["id"],
             cart_id=row["cart_id"],
-            items=tuple(OrderLine(**item) for item in items),
+            items=tuple(
+                OrderLine(
+                    line["product_id"], line["quantity"], line["unit_price"],
+                    line["design_id"], line["design_fee"],
+                )
+                for line in items
+            ),
             total_amount=row["total_amount"],
             status=OrderStatus(row["status"]),
             points_to_redeem=row["points_to_redeem"],
+            gift_note=row["gift_note"], gift_note_fee=row["gift_note_fee"],
+            gift_recipient=row["gift_recipient"],
         )
 
     def add_order(self, order: Order) -> None:
         self._connection.execute(
             """INSERT INTO orders
-                   (id, cart_id, total_amount, status, points_to_redeem)
-               VALUES (?, ?, ?, ?, ?)""",
+                   (id, cart_id, total_amount, status, points_to_redeem, gift_note, gift_note_fee, gift_recipient)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 order.id, order.cart_id, order.total_amount, order.status.value,
-                order.points_to_redeem,
+                order.points_to_redeem, order.gift_note, order.gift_note_fee, order.gift_recipient,
             ),
         )
         self._connection.executemany(
@@ -288,17 +369,56 @@ class SQLiteShoppingSession:
                ORDER BY product_id, unit_number""",
             (order_id,),
         )
-        return tuple(
-            IssuedGiftCard(
-                code=row["code"], order_id=row["order_id"],
-                product_id=row["product_id"], unit_number=row["unit_number"],
-                expires_at=datetime.fromisoformat(row["expires_at"]),
+        return tuple(self._issued_card(row) for row in rows)
+
+    @staticmethod
+    def _issued_card(row: sqlite3.Row) -> IssuedGiftCard:
+        return IssuedGiftCard(
+            code=row["code"], order_id=row["order_id"], product_id=row["product_id"],
+            unit_number=row["unit_number"], expires_at=datetime.fromisoformat(row["expires_at"]),
+        )
+
+    def list_purchased_cards(self, user_id: str) -> list[PurchasedCard]:
+        rows = self._connection.execute(
+            """SELECT cards.*, lines.unit_price, lines.design_id, orders.gift_note, orders.gift_recipient,
+                      COALESCE(products.title, 'Gift card') AS title
+               FROM issued_gift_cards AS cards
+               JOIN orders ON orders.id = cards.order_id
+               JOIN carts ON carts.id = orders.cart_id
+               JOIN order_lines AS lines
+                 ON lines.order_id = cards.order_id AND lines.product_id = cards.product_id
+               LEFT JOIN gift_card_products AS products ON products.id = cards.product_id
+               WHERE carts.owner_id = ? AND orders.status = 'paid'
+               ORDER BY cards.expires_at DESC, cards.product_id, cards.unit_number""",
+            (user_id,),
+        )
+        return [
+            PurchasedCard(
+                self._issued_card(row), row["title"], row["unit_price"], row["gift_note"],
+                row["design_id"], row["gift_recipient"],
             )
             for row in rows
-        )
+        ]
 
     def get_loyalty_account(self, user_id: str) -> LoyaltyAccount:
         return read_account(self._connection, user_id)
 
     def save_loyalty_account(self, account: LoyaltyAccount) -> None:
         save_account(self._connection, account)
+
+    def get_wallet(self, user_id: str) -> WalletAccount:
+        row = self._connection.execute(
+            "SELECT balance FROM wallet_accounts WHERE user_id = ?", (user_id,)
+        ).fetchone()
+        return WalletAccount(user_id, row["balance"] if row is not None else 0)
+
+    def save_wallet(self, account: WalletAccount) -> None:
+        save_wallet(self._connection, account)
+
+    def record_wallet_top_up(self, user_id: str, request_id: str) -> bool:
+        result = self._connection.execute(
+            """INSERT INTO wallet_demo_top_ups (user_id, request_id) VALUES (?, ?)
+               ON CONFLICT (user_id, request_id) DO NOTHING""",
+            (user_id, request_id),
+        )
+        return result.rowcount == 1

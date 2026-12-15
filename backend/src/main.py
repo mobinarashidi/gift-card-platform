@@ -15,6 +15,7 @@ from application.application import Application
 from application.usecases.identity import Identity
 from application.usecases.payments import Payments
 from application.usecases.shopping import Shopping
+from application.usecases.wallet import Wallet
 from domain.payments.payment_status import PaymentStatus
 
 if TYPE_CHECKING:
@@ -40,6 +41,7 @@ def build_application(
         payments=Payments(shopping_store, gateway),
         identity=Identity(identity_store, PBKDF2PasswordHasher()),
         loyalty_store=loyalty_store,
+        wallet=Wallet(shopping_store),
     )
 
 
