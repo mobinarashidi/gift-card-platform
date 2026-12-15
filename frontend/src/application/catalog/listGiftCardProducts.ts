@@ -1,4 +1,4 @@
-import type { GiftCardProduct } from '../domain/gift_card_product'
+import type { GiftCardProduct } from '../../domain/catalog/giftCardProduct'
 
 export type ListGiftCardProducts = (signal: AbortSignal) => Promise<GiftCardProduct[]>
 
