@@ -1,15 +1,74 @@
 @import "tailwindcss";
 
 @theme {
-  --color-paper: #f8f6f0;
-  --color-ink: #1c2924;
-  --color-muted: #52635b;
-  --color-line: #d7dfd6;
-  --color-pine: #225541;
+  --font-sans: "Avenir Next", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+
+  --color-paper: #f4f4f8;
+  --color-ink: #17181d;
+  --color-muted: #5b6070;
+  --color-line: #dcdde6;
+  --color-brand: #2a43c4;
+  --color-brand-dark: #1f33a0;
+
+  /* Gift card faces. Each pairs with the text colour set in GiftCardFace. */
+  --color-face-cobalt: #2a43c4;
+  --color-face-plum: #5e2b73;
+  --color-face-pine: #1f5e4b;
+  --color-face-marigold: #f2b134;
+  --color-face-rose: #c42b5b;
+  --color-face-sky: #9ad7ea;
 }
 
 body {
-  min-width: 20rem;
   background: var(--color-paper);
   color: var(--color-ink);
+}
+
+@layer components {
+  .primary-button {
+    @apply inline-flex min-h-10 items-center justify-center rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .secondary-button {
+    @apply inline-flex min-h-10 items-center justify-center rounded-lg border border-line bg-white px-3 py-2 text-sm font-semibold text-ink hover:bg-paper disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .field {
+    @apply block min-h-10 w-full rounded-lg border border-line bg-white px-3 py-2 text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/30;
+  }
+
+  .surface {
+    @apply rounded-xl border border-line bg-white p-5 sm:p-6;
+  }
+
+  .error-message {
+    @apply rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900;
+  }
+
+  .page-title {
+    @apply text-3xl font-bold tracking-tight text-balance sm:text-4xl;
+  }
+
+  [aria-current="page"] {
+    @apply font-semibold underline decoration-brand decoration-2 underline-offset-8;
+  }
+
+  /* Unchecked track is darker than --color-line so it keeps 3:1 against white. */
+  .switch {
+    @apply relative h-6 w-10 shrink-0 cursor-pointer appearance-none rounded-full bg-[#8a90a3] transition-colors checked:bg-brand disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none;
+  }
+
+  .switch::after {
+    @apply absolute top-0.5 left-0.5 size-5 rounded-full bg-white transition-transform content-[''] motion-reduce:transition-none;
+  }
+
+  .switch:checked::after {
+    @apply translate-x-4;
+  }
+
+  a:focus-visible,
+  button:focus-visible,
+  .switch:focus-visible {
+    @apply outline-2 outline-offset-2 outline-brand;
+  }
 }
