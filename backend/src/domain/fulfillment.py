@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from typing import Callable, Iterable
 
 
+
 CARD_VALIDITY = timedelta(days=365)
 
 
