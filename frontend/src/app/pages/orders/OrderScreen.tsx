@@ -94,12 +94,14 @@ export function OrderScreen({
       {error && (
         <div className="mb-5 space-y-3">
           <p role="alert" className="error-message">{error}</p>
-          <button type="button" className="secondary-button" disabled={busy || loading} onClick={() => {
-            setError('')
-            setLoading(true)
-            setReload((current) => current + 1)
-          }}>Reload order</button>
-          <a href="#/" className="secondary-button ml-2">Start a new order</a>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="secondary-button" disabled={busy || loading} onClick={() => {
+              setError('')
+              setLoading(true)
+              setReload((current) => current + 1)
+            }}>Reload order</button>
+            <a href="#/" className="secondary-button">Start a new order</a>
+          </div>
         </div>
       )}
       {loading && <p role="status" className="text-muted">Loading order…</p>}
