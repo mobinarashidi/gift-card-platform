@@ -92,6 +92,19 @@ class ShoppingApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get("/wallet")).json()["balance"], 100_000)
         self.assertEqual((await self.client.get(path)).json(), [])
 
+    async def test_deactivated_product_blocks_new_payment(self):
+        cart = await self._create_cart()
+        await self.client.put(f"/carts/{cart}/items/coffee-card", json={"quantity": 1})
+        order = await self.client.post(f"/carts/{cart}/orders")
+        self.assertEqual(order.status_code, 201)
+        self._change_product(price=50_000, active=False)
+
+        path = f'/orders/{order.json()["id"]}/payments'
+        self.assertEqual((await self.client.post(path)).status_code, 409)
+        self.assertEqual((await self.client.post(f"{path}/wallet")).status_code, 409)
+        self.assertEqual((await self.client.get(path)).json(), [])
+        self.assertEqual((await self.client.get("/wallet")).json()["balance"], 100_000)
+
     def _expire_coffee_product(self) -> None:
         yesterday = datetime.now(timezone.utc) - timedelta(days=1)
         with closing(sqlite3.connect(self.database_path)) as connection, connection:

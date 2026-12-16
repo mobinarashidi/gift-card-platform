@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 
 from application.ports.shopping_store import CatalogLookup, OrderLookup
+from domain.catalog import GiftCardProduct
 from domain.ordering import Order
 
 
@@ -21,9 +22,18 @@ def get_owned_order(
     return order
 
 
-def ensure_order_items_not_expired(session: CatalogLookup, order: Order) -> None:
+def get_purchasable_product(
+    catalog: CatalogLookup, product_id: str, now: datetime
+) -> GiftCardProduct:
+    product = catalog.get_product(product_id)
+    if product is not None and product.sale_has_ended(now):
+        raise ProductUnavailable("The sale period for this gift card has ended.")
+    if product is None or not product.can_be_purchased(now):
+        raise ProductUnavailable("Gift card product is not available.")
+    return product
+
+
+def ensure_order_items_available(catalog: CatalogLookup, order: Order) -> None:
     now = datetime.now(timezone.utc)
     for line in order.items:
-        product = session.get_product(line.product_id)
-        if product is not None and product.sale_has_ended(now):
-            raise ProductUnavailable("A gift card in this order is past its sale deadline.")
+        get_purchasable_product(catalog, line.product_id, now)

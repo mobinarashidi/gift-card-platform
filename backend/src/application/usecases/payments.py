@@ -5,7 +5,7 @@ from uuid import uuid4
 from application.ports.payment_gateway import GatewayUnavailable, PaymentGateway
 from application.ports.shopping_store import PaymentSession, TransactionStore
 from application.order_access import (
-    ResourceNotFound, ensure_order_items_not_expired, get_owned_order,
+    ResourceNotFound, ensure_order_items_available, get_owned_order,
 )
 from domain.fulfillment import issue_cards
 from domain.loyalty import LoyaltyAccount
@@ -24,7 +24,7 @@ class Payments:
         with self._store.transaction(write=True) as session:
             order = get_owned_order(session, order_id, user_id=user_id)
             order.ensure_payable()
-            ensure_order_items_not_expired(session, order)
+            ensure_order_items_available(session, order)
             if session.has_pending_attempt(order.id):
                 raise PaymentConflict("An attempt is already awaiting a result.")
             attempt = PaymentAttempt(str(uuid4()), order.id, order.total_amount)
@@ -46,7 +46,7 @@ class Payments:
                     if attempt.status is PaymentStatus.SUCCEEDED:
                         return attempt
             order.ensure_payable()
-            ensure_order_items_not_expired(session, order)
+            ensure_order_items_available(session, order)
             if session.has_pending_attempt(order.id):
                 raise PaymentConflict("Resolve the existing payment attempt first.")
 

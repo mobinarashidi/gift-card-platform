@@ -2,10 +2,9 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from application.order_access import ProductUnavailable, ResourceNotFound, get_owned_order
+from application.order_access import ResourceNotFound, get_owned_order, get_purchasable_product
 from application.order_details import DeliveredCard, OrderDetails, OrderSummary, PurchasedCardDetails
 from application.ports.shopping_store import ShoppingSession, TransactionStore
-from domain.catalog import GiftCardProduct
 from domain.ordering import Cart, EmptyCart, GIFT_NOTE_FEE, MAX_GIFT_NOTE_LENGTH, MAX_GIFT_RECIPIENT_LENGTH, Order
 
 
@@ -28,7 +27,6 @@ class CartQuote:
     gift_note_option_fee: int = GIFT_NOTE_FEE
     max_gift_note_length: int = MAX_GIFT_NOTE_LENGTH
     max_gift_recipient_length: int = MAX_GIFT_RECIPIENT_LENGTH
-
 
 
 class Shopping:
@@ -62,7 +60,7 @@ class Shopping:
     ) -> Cart:
         with self._store.transaction(write=True) as session:
             cart = self._get_cart(session, cart_id, user_id=user_id)
-            self._get_available_product(session, product_id)
+            get_purchasable_product(session, product_id, datetime.now(timezone.utc))
             cart = cart.set_quantity(product_id, quantity)
             session.save_cart(cart)
             return cart
@@ -105,10 +103,9 @@ class Shopping:
     ) -> tuple[dict[str, int], CartQuote]:
         if not cart.items:
             raise EmptyCart("Cannot place an order from an empty cart.")
+        now = datetime.now(timezone.utc)
         prices = {
-            item.product_id: self._get_available_product(
-                session, item.product_id
-            ).price
+            item.product_id: get_purchasable_product(session, item.product_id, now).price
             for item in cart.items
         }
         subtotal = sum(prices[item.product_id] * item.quantity for item in cart.items)
@@ -149,15 +146,3 @@ class Shopping:
         if cart is None:
             raise ResourceNotFound("Cart not found.")
         return cart
-
-    @staticmethod
-    def _get_available_product(
-        session: ShoppingSession, product_id: str
-    ) -> GiftCardProduct:
-        product = session.get_product(product_id)
-        now = datetime.now(timezone.utc)
-        if product is not None and product.sale_has_ended(now):
-            raise ProductUnavailable("The sale period for this gift card has ended.")
-        if product is None or not product.can_be_purchased(now):
-            raise ProductUnavailable("Gift card product is not available.")
-        return product
