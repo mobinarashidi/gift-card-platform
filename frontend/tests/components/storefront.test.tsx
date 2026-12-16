@@ -77,6 +77,7 @@ test('shows a cart subtotal only when every price is known', () => {
 
   const known = renderToStaticMarkup(<CartPage {...props} priceOf={(id) => prices[id]} />)
   expect(known).toMatch(/200,000 toman/)
+  expect(known).toMatch(/<form\b[^>]*>.*id="gift-recipient".*type="submit"[^>]*>Continue to payment<\/button>.*<\/form>/)
 
   const unknown = renderToStaticMarkup(<CartPage {...props} priceOf={(id) => id === 'b' ? undefined : prices[id]} />)
   expect(unknown).not.toMatch(/Subtotal/)

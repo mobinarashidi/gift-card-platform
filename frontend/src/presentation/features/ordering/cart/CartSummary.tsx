@@ -1,4 +1,3 @@
-import type { FormEvent } from 'react'
 import type { LoyaltyPolicy } from '../../../../application/loyalty/loyalty'
 import type { CartQuote } from '../../../../application/ordering/orderDetails'
 import { formatAmount, formatPoints } from '../../../formatters/formatAmount'
@@ -21,18 +20,17 @@ type Props = {
   estimatedPoints: number | null
   walletShortfall: number
   onRedeemChange: (value: boolean) => void
-  onCheckout: (event: FormEvent<HTMLFormElement>) => void
   onTopUp?: () => void
 }
 
 export function CartSummary({
   quote, quoteLoading, quoteFailed, loyaltyPolicy, points, redeem, useLoyalty, hasEndedSales,
   busy, checkoutBlocked, subtotal, discount, noteFee, estimatedTotal, estimatedPoints, walletShortfall,
-  onRedeemChange, onCheckout, onTopUp,
+  onRedeemChange, onTopUp,
 }: Props) {
   return (
-    <form onSubmit={onCheckout} className="surface space-y-5 md:sticky md:top-6">
-      <h2 className="text-lg font-semibold">Order summary</h2>
+    <section aria-labelledby="cart-summary-heading" className="surface space-y-5 md:sticky md:top-6">
+      <h2 id="cart-summary-heading" className="text-lg font-semibold">Order summary</h2>
       <div className="space-y-1">
         <div className="flex items-center justify-between gap-3">
           <label htmlFor="redeem-points" className="text-sm font-medium">Use loyalty points</label>
@@ -80,10 +78,10 @@ export function CartSummary({
         </div>
       )}
       {hasEndedSales && <p role="status" className="error-message">Remove expired items to continue.</p>}
-      <button className="primary-button w-full" disabled={checkoutBlocked}>
+      <button type="submit" className="primary-button w-full" disabled={checkoutBlocked}>
         {busy ? 'Working…' : 'Continue to payment'}
       </button>
       <p className="text-center text-xs text-muted">You pay from your wallet on the next step.</p>
-    </form>
+    </section>
   )
 }

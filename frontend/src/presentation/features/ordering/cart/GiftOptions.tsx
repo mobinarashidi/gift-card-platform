@@ -43,9 +43,13 @@ export function GiftOptions({
               <label className="sr-only" htmlFor="gift-note">Gift note</label>
               <textarea id="gift-note" className="field resize-y" rows={3} dir="auto" required
                 value={note} maxLength={quote.maxGiftNoteLength} disabled={busy}
+                aria-describedby="gift-note-hint gift-note-count"
                 placeholder="Write a message for the recipient"
                 onChange={(event) => onNoteChange(event.target.value)} />
-              <p className="text-right text-xs text-muted">{note.length}/{quote.maxGiftNoteLength}</p>
+              <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs text-muted">
+                <p id="gift-note-hint">Enter a message or turn off the gift note to continue.</p>
+                <p id="gift-note-count" className="ml-auto tabular-nums">{note.length}/{quote.maxGiftNoteLength}</p>
+              </div>
             </div>
           )}
         </div>

@@ -89,7 +89,7 @@ export function CartPage({
           <a href="#/" className="primary-button">Browse gift cards</a>
         </div>
       ) : (
-        <div className="grid items-start gap-5 md:grid-cols-[minmax(0,1.6fr)_minmax(19rem,1fr)]">
+        <form onSubmit={checkout} className="grid items-start gap-5 md:grid-cols-[minmax(0,1.6fr)_minmax(19rem,1fr)]">
           <div className="space-y-5">
             <CartItems items={cart.items} productName={productName} priceOf={priceOf}
               hasSaleEnded={hasSaleEnded} busy={busy} onQuantity={onQuantity} onRemove={onRemove} />
@@ -102,8 +102,8 @@ export function CartPage({
             hasEndedSales={hasEndedSales} busy={busy} checkoutBlocked={checkoutBlocked}
             subtotal={subtotal} discount={discount} noteFee={noteFee} estimatedTotal={estimatedTotal}
             estimatedPoints={estimatedPoints} walletShortfall={walletShortfall}
-            onRedeemChange={setRedeem} onCheckout={checkout} onTopUp={onTopUp} />
-        </div>
+            onRedeemChange={setRedeem} onTopUp={onTopUp} />
+        </form>
       )}
     </section>
   )
